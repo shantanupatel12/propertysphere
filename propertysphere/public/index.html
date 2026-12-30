@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PropertySphere</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f3;--card:#fff;--ink:#14272e;--line:#b9c9ce;--go:#0f6b63}
+@media(prefers-color-scheme:dark){:root{--bg:#10201f;--card:#182d2c;--ink:#e6f0ee;--line:#35514f;--go:#63c7b8}}
+body{font:16px/1.5 "Trebuchet MS",sans-serif;background:var(--bg);color:var(--ink);max-width:62rem;margin:auto;padding:1rem}
+section{background:var(--card);border-top:3px solid var(--go);padding:.8rem 1rem;margin:1rem 0;overflow-x:auto}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .6rem;border-bottom:1px solid var(--line)}
+button,select,input{font:inherit;padding:.3rem .6rem}#msg{font-weight:bold;min-height:1.5em}
+</style>
+<h1>PropertySphere</h1>
+<label>Signed in as <select id="who"><option>prospect<option>tenant<option>owner<option>owner2<option>broker<option>facility<option>admin</select></label>
+<p id="msg" role="status"></p><main id="out">Loading…</main>
+<script>
+let token,role;const $=id=>document.getElementById(id);
+async function api(p,body,h={}){const r=await fetch('/api/v1/'+p,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,...h},body:body&&JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const esc=v=>String(v??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt()+';');
+let acts=[];
+const btn=(label,fn)=>'<button data-a="'+(acts.push(fn)-1)+'">'+label+'</button>';
+function table(title,rows,cols,action){return '<section><h2>'+title+'</h2>'+(rows.length?'<table><tr>'+cols.map(c=>'<th>'+c.replace('_',' ')).join('')+'<th></tr>'+rows.map(r=>'<tr>'+cols.map(c=>'<td>'+esc(r[c])).join('')+'<td>'+(action?action(r):'')).join('')+'</table>':'<p>Nothing here yet.</p>')+'</section>'}
+const post=(p,b,h)=>async()=>{await api(p,b,h)};
+async function draw(){acts=[];const t=['tenant','prospect'].includes(role),m=['owner','broker','admin'].includes(role);let h='';
+ if(m){const a=await api('analytics');h+=table('Portfolio',[a],['occupancy_pct','gross_yield_pct','arrears','maintenance_cost','estimated_value'])}
+ h+=table('Properties',await api('units'),['id','title','city','rent','state'],r=>t?btn('Apply',post('applications',{unit_id:r.id})):'');
+ h+=table('Applications',await api('applications'),['id','unit_id','tenant_id','status'],r=>!m?'':r.status==='submitted'?btn('Approve',post('applications/'+r.id+'/decision',{status:'approved'}))+' '+btn('Reject',post('applications/'+r.id+'/decision',{status:'rejected'})):r.status==='approved'?btn('Draft 1-year lease',async()=>{const d=new Date(),s=d.toISOString().slice(0,10);d.setFullYear(d.getFullYear()+1);d.setDate(d.getDate()-1);await api('leases',{application_id:r.id,start:s,end:d.toISOString().slice(0,10)})}):'');
+ h+=table('Leases',await api('leases'),['id','unit_id','start','end','rent','deposit','signed','status'],r=>r.status!=='draft'?'':t&&!r.signed?btn('Sign (sandbox)',post('leases/'+r.id+'/sign',{})):m?btn('Activate',post('leases/'+r.id+'/activate',{})):'');
+ h+=table('Rent dues',await api('dues'),['id','unit_id','due_on','amount','paid','overdue'],r=>t&&!r.paid?btn('Pay (sandbox)',post('payments',{due_id:r.id,amount:r.amount},{'idempotency-key':'ui-due-'+r.id})):'');
+ h+=table('Maintenance',await api('maintenance'),['id','unit_id','issue','status','cost'],r=>['facility','admin'].includes(role)&&r.status!=='done'?btn(r.status==='open'?'Assign to me':'Mark done',post('maintenance/'+r.id+'/status',{status:r.status==='open'?'assigned':'done',cost:r.status==='open'?0:500})):'');
+ if(t)h+='<section><h2>Report a problem</h2><input id="u" type="number" aria-label="Unit id" placeholder="Unit id"> <input id="i" aria-label="Problem" placeholder="What is wrong?"> '+btn('Send request',async()=>{await api('maintenance',{unit_id:+$('u').value,issue:$('i').value})})+'</section>';
+ $('out').innerHTML=h}
+$('out').onclick=async e=>{const a=e.target.dataset.a;if(a===undefined)return;e.target.disabled=true;try{await acts[a]();$('msg').textContent='Saved.'}catch(x){$('msg').textContent=x.message}await draw()};
+async function login(){try{({token,role}=await api('login',{email:$('who').value+'@demo.test',password:'demo123'}));$('msg').textContent='';await draw()}catch(x){$('msg').textContent=x.message}}
+$('who').onchange=login;login();
+</script></html>
